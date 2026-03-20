@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>实时数据大屏</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <style>
+        body {
+            font-family: 'Microsoft YaHei', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 20px;
+            min-height: 100vh;
+            margin: 0;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        .header {
+            text-align: center;
+            color: white;
+            margin-bottom: 30px;
+        }
+        .header h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+        .stat-card {
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 10px;
+            padding: 20px;
+            text-align: center;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .stat-value {
+            font-size: 2em;
+            font-weight: bold;
+            color: #667eea;
+        }
+        .stat-label {
+            color: #666;
+            font-size: 0.9em;
+        }
+        .charts {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        .chart-card {
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 15px;
+            padding: 20px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
+        }
+        .chart-title {
+            color: #333;
+            margin-bottom: 15px;
+            font-size: 1.3em;
+            border-left: 4px solid #667eea;
+            padding-left: 10px;
+        }
+        .chart {
+            width: 100%;
+            height: 350px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>实时数据大屏</h1>
+        </div>
+        <div class="stats" id="stats-container">
+            <!-- 统计卡片将在这里动态生成 -->
+        </div>
+        <div class="charts" id="charts-container">
+            <!-- 图表将在这里动态生成 -->
+        </div>
+    </div>
+    <script>
+        const API_BASE = "https://quickform.cn/api/axmnzabvja";
+        let charts = {};
+
+        async function fetchData() {
+            const response = await fetch(API_BASE + '/all');
+            const result = await response.json();
+            // 提取 submissions 数组作为实际数据
+            return result.submissions || [];
+        }
+
+        function calculateStats(data, fieldName) {
+            const values = data.map(item => item[fieldName]).filter(v => v);
+            const counts = {};
+            values.forEach(v => counts[v] = (counts[v] || 0) + 1);
+            return Object.entries(counts)
+                .map(([name, value]) => ({ name, value }))
+                .sort((a, b) => b.value - a.value)
+                .slice(0, 20);
+        }
+
+        function calculateAccuracy(data) {
+            const correctCount = data.filter(item => item['是否正确'] === '是').length;
+            const errorCount = data.filter(item => item['是否正确'] !== '是').length;
+            const totalCount = data.length;
+            const accuracyRate = totalCount > 0 ? ((correctCount / totalCount) * 100).toFixed(2) : 0;
+
+            return {
+                totalCount,
+                correctCount,
+                errorCount,
+                accuracyRate
+            };
+        }
+
+        function createChart(chartId, chartTitle, data, chartType) {
+            const chartDom = document.getElementById(chartId);
+            const chart = echarts.init(chartDom);
+            charts[chartId] = chart;
+
+            const option = {
+                title: { text: chartTitle, left: 'center', textStyle: { fontSize: 16 } },
+                tooltip: { trigger: chartType === 'pie' ? 'item' : 'axis' },
+                legend: chartType === 'pie' ? { orient: 'horizontal', bottom: 5, left: 'center' } : {},
+                grid: chartType === 'bar' ? { left: '10%', right: '10%', bottom: '20%', containLabel: true } : {},
+                xAxis: chartType === 'bar' ? {
+                    type: 'category',
+                    data: data.map(d => d.name),
+                    axisLabel: {
+                        rotate: 30,
+                        interval: 0,
+                        fontSize: 12,
+                        fontStyle: 'normal'
+                    }
+                } : {},
+                yAxis: chartType === 'bar' ? { type: 'value' } : {},
+                series: [{
+                    type: chartType,
+                    data: data
+                }]
+            };
+
+            chart.setOption(option);
+            return chart;
+        }
+
+        function updateCharts(data) {
+            const chartsContainer = document.getElementById('charts-container');
+            const statsContainer = document.getElementById('stats-container');
+            chartsContainer.innerHTML = '';
+            statsContainer.innerHTML = '';
+
+            if (data.length === 0) {
+                chartsContainer.innerHTML = '<div style="color: #666; text-align: center; padding: 50px;">暂无数据</div>';
+                return;
+            }
+
+            // 按答题类型分组
+            const groupedByType = {};
+            data.forEach(item => {
+                const type = item['答题类型'] || '其他';
+                if (!groupedByType[type]) {
+                    groupedByType[type] = [];
+                }
+                groupedByType[type].push(item);
+            });
+
+            // 为每种答题类型创建统计卡片
+            Object.keys(groupedByType).forEach(type => {
+                const typeData = groupedByType[type];
+                const typeStats = calculateAccuracy(typeData);
+
+                // 创建该类型的统计卡片
+                const typeStatsDiv = document.createElement('div');
+                typeStatsDiv.className = 'type-stats';
+                typeStatsDiv.style.marginBottom = '30px';
+                typeStatsDiv.innerHTML = `
+                    <h3 style="color: white; text-align: center; margin-bottom: 15px;">${type}</h3>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px;">
+                        <div class="stat-card">
+                            <div class="stat-value">${typeStats.totalCount}</div>
+                            <div class="stat-label">总记录数</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">${typeStats.correctCount}</div>
+                            <div class="stat-label">正确数量</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">${typeStats.accuracyRate}%</div>
+                            <div class="stat-label">准确率</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">${typeStats.errorCount}</div>
+                            <div class="stat-label">错误数量</div>
+                        </div>
+                    </div>
+                `;
+                statsContainer.appendChild(typeStatsDiv);
+
+                // 创建该类型的图表容器
+                const typeContainer = document.createElement('div');
+                typeContainer.style.marginBottom = '40px';
+                typeContainer.innerHTML = `<h2 style="color: white; text-align: center; margin-bottom: 20px;">${type} - 数据分析</h2>`;
+                chartsContainer.appendChild(typeContainer);
+
+                // 是否正确分布饼图
+                const correctResult = calculateStats(typeData, '是否正确');
+                if (correctResult.length > 0) {
+                    const chartId = 'chart-是否正确-' + type;
+                    const chartDiv = document.createElement('div');
+                    chartDiv.className = 'chart-card';
+                    chartDiv.innerHTML = `
+                        <div class="chart-title">正确率分布</div>
+                        <div id="${chartId}" class="chart"></div>
+                    `;
+                    typeContainer.appendChild(chartDiv);
+                    createChart(chartId, '正确率分布', correctResult, 'pie');
+                }
+
+                // 所选答案分布柱状图
+                const selectedAnswer = calculateStats(typeData, '所选答案');
+                if (selectedAnswer.length > 0) {
+                    const chartId = 'chart-所选答案-' + type;
+                    const chartDiv = document.createElement('div');
+                    chartDiv.className = 'chart-card';
+                    chartDiv.innerHTML = `
+                        <div class="chart-title">所选答案分布</div>
+                        <div id="${chartId}" class="chart"></div>
+                    `;
+                    typeContainer.appendChild(chartDiv);
+                    createChart(chartId, '所选答案分布', selectedAnswer, 'bar');
+                }
+
+                // 错误原因分布柱状图（只显示有错误的情况）
+                const errorData = typeData.filter(item => item['是否正确'] !== '是');
+                if (errorData.length > 0) {
+                    const errorReason = calculateStats(errorData, '错误原因');
+                    if (errorReason.length > 0) {
+                        const chartId = 'chart-错误原因-' + type;
+                        const chartDiv = document.createElement('div');
+                        chartDiv.className = 'chart-card';
+                        chartDiv.innerHTML = `
+                            <div class="chart-title">错误原因分布</div>
+                            <div id="${chartId}" class="chart"></div>
+                        `;
+                        typeContainer.appendChild(chartDiv);
+                        createChart(chartId, '错误原因分布', errorReason, 'bar');
+                    }
+                }
+            });
+        }
+
+        setInterval(async () => {
+            const data = await fetchData();
+            updateCharts(data);
+        }, 5000);
+
+        // 初始加载
+        fetchData().then(updateCharts);
+    </script>
+</body>
+</html>
